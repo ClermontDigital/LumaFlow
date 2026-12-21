@@ -24,12 +24,14 @@ CONF_ADJUST = "adjust"                     # circadian mode: brightness, colour 
 CONF_FADE_IN = "fade_in"                   # circadian mode: also turn lights on before sunset
 CONF_FADE_IN_MINUTES = "fade_in_minutes"   # how long before sunset the fade starts
 CONF_FADE_IN_BRIGHTNESS = "fade_in_brightness"   # set-level mode: where the fade ends, %
-CONF_FADE_IN_COLOR = "fade_in_color"       # set-level mode: "white" or "keep" (the light's own colour)
+CONF_FADE_IN_COLOR = "fade_in_color"       # set-level mode: "white", "warm_white", "cool_white" or "keep" (the light's own colour)
 
 MODE_CIRCADIAN = "circadian"   # lights follow the curve all day and night
 MODE_FADE_IN = "fade_in"       # lights fade on to a set level before sunset, and are otherwise left alone
 MODES = [MODE_CIRCADIAN, MODE_FADE_IN]
-FADE_COLORS = ["white", "keep"]
+FADE_COLORS = ["white", "warm_white", "cool_white", "keep"]
+# Whites set as a colour temperature, so bulbs with white LEDs use them (kept inside each bulb's range).
+FADE_KELVINS = {"warm_white": 2700, "cool_white": 6500}
 ADJUST_BOTH = "both"
 ADJUST_COLOR_TEMP = "color_temp"   # leave brightness to you
 ADJUST_BRIGHTNESS = "brightness"   # leave colour to you

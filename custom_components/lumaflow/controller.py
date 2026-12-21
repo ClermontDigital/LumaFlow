@@ -65,6 +65,7 @@ from .const import (
     CONF_SUNSET_OFFSET,
     CONF_TRANSITION_SPEED,
     DEFAULTS,
+    FADE_KELVINS,
     FADE_WHITE_KELVIN,
     MIN_STEP_BRIGHTNESS_PCT,
     MODE_CIRCADIAN,
@@ -298,8 +299,9 @@ class LumaFlowController:
             kelvin = None if self.adjust == ADJUST_BRIGHTNESS else target.kelvin
             return self._command(entity_id, max(1, round(target.brightness * fraction)), kelvin)
         level = int(self.config[CONF_FADE_IN_BRIGHTNESS])
-        return self._command(entity_id, max(1, round(level * fraction)), None,
-                             white=self.config[CONF_FADE_IN_COLOR] == "white")
+        colour = self.config[CONF_FADE_IN_COLOR]
+        return self._command(entity_id, max(1, round(level * fraction)), FADE_KELVINS.get(colour),
+                             white=colour == "white")
 
     def _needs_update(self, entity_id: str, data: dict[str, Any]) -> bool:
         last = self._applied.get(entity_id)

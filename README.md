@@ -103,7 +103,10 @@ the circadian mode.
 - The fade starts at *sunset + offset − fade-in length* (60 minutes by default) and ends at *sunset + offset*.
 - Lights that are **off** when it starts switch on at 1%, then brighten a little every minute, so they're
   fully on at sunset:
-  - in **set-level mode**, up to the brightness you choose (default 50%), in white or in each light's own colour
+  - in **set-level mode**, up to the brightness you choose (default 50%), in white, warm white, cool white or
+    each light's own colour. **White** is mixed from RGB on colour bulbs; **warm white** (2700 K) and
+    **cool white** (6500 K) are colour temperatures, so bulbs with white LEDs use them (kept inside each
+    bulb's range, and mixed from RGB on colour-only bulbs)
   - in **circadian mode**, up to the curve's value, and from then on they follow the curve as usual
 - Lights that are **already on** aren't touched by the fade.
 - **Once per evening**: turn a light off during or after the fade and it stays off. Adjust one mid-fade and
@@ -179,7 +182,7 @@ LumaFlow follows the principles used in circadian lighting research:
      lights that can't do the chosen half. A fade-in still brightens the lights it switches on (see below).
    - **Fade-in length**: how long before sunset the lights start coming on (5–180 minutes, default 60)
    - **Also turn lights on before sunset** (circadian mode), or **Brightness at sunset** and **Colour**
-     (set-level mode: default 50%, white)
+     (set-level mode: default 50%, white; also warm white, cool white or each light's own colour)
 
 3. **Advanced**:
    - **Leave a light alone after it's changed by hand** (override detection)
@@ -370,6 +373,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 - **Time-limited overrides**
 
 ## Changelog
+
+### Version 1.3.0
+- **Warm white and cool white fade-ins.** Set-level mode can now fade lights on in warm white (2700 K) or
+  cool white (6500 K) as well as white or each light's own colour. They're set as a colour temperature, so
+  bulbs that have white LEDs as well as colour use them, instead of the RGB white that **White** gives.
 
 ### Version 1.2.0
 - **Choose what to adjust.** In circadian mode LumaFlow can now set brightness and colour temperature,

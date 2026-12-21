@@ -209,6 +209,55 @@ async def test_fade_on_to_a_set_level_before_sunset(hass, freezer):
     assert not calls
 
 
+BOTH = {"supported_color_modes": ["color_temp", "hs"], "color_mode": None, "min_color_temp_kelvin": 2703,
+        "max_color_temp_kelvin": 6536, "supported_features": 4}
+
+
+async def test_fade_in_cool_white_uses_the_white_leds(hass, freezer):
+    """Cool white is a colour temperature: a colour + white bulb fades on in its white mode, not RGB white."""
+    sunset = _sunset(hass)
+    freezer.move_to(sunset - timedelta(minutes=30))
+    for e, attrs in (("light.both_off", BOTH), ("light.ct_off", CT), ("light.rgb_off", RGB)):
+        hass.states.async_set(e, "off", attrs)
+    calls = async_mock_service(hass, "light", "turn_on")
+    await _setup(hass, ["light.both_off", "light.ct_off", "light.rgb_off"], mode="fade_in",
+                 fade_in_minutes=60, fade_in_brightness=100, fade_in_color="cool_white")
+    sent = _sent(calls)
+    assert sent["light.both_off"]["brightness_pct"] == 50
+    assert sent["light.both_off"]["color_temp_kelvin"] == 6500 and "rgb_color" not in sent["light.both_off"]
+    assert sent["light.ct_off"]["color_temp_kelvin"] == 6000                    # the bulb's coolest
+    assert "color_temp_kelvin" not in sent["light.rgb_off"] and sent["light.rgb_off"]["rgb_color"] != (255, 255, 255)
+
+    # The bulb reports the white it was given (6494 K after the round trip through mireds): no override.
+    on = {**BOTH, "color_mode": "color_temp", "color_temp_kelvin": 6494, "brightness": 128}
+    hass.states.async_set("light.both_off", "on", on, context=_call_for(calls, "light.both_off").context)
+    await hass.async_block_till_done()
+    calls.clear()
+    await _tick(hass, freezer, 15)
+    assert hass.states.get("switch.lumaflow").attributes["overridden_lights"] == []
+    assert 74 <= _sent(calls)["light.both_off"]["brightness_pct"] <= 76
+
+    # Picking a colour mid-fade is a change by hand: LumaFlow stops fading that light.
+    hass.states.async_set("light.both_off", "on", {**on, "color_mode": "hs", "hs_color": [120, 100]}, context=Context())
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.lumaflow").attributes["overridden_lights"] == ["light.both_off"]
+    calls.clear()
+    await _tick(hass, freezer, 15)
+    assert "light.both_off" not in _sent(calls)
+
+
+async def test_fade_in_warm_white(hass, freezer):
+    sunset = _sunset(hass)
+    freezer.move_to(sunset - timedelta(minutes=10))
+    hass.states.async_set("light.both_off", "off", BOTH)
+    hass.states.async_set("light.ct_off", "off", CT)
+    calls = async_mock_service(hass, "light", "turn_on")
+    await _setup(hass, ["light.both_off", "light.ct_off"], mode="fade_in", fade_in_color="warm_white")
+    sent = _sent(calls)
+    assert sent["light.both_off"]["color_temp_kelvin"] == 2703                 # 2700 K, kept inside the bulb's range
+    assert sent["light.ct_off"]["color_temp_kelvin"] == 3000
+
+
 async def test_set_level_mode_does_nothing_outside_the_fade(hass, lights):
     await _setup(hass, ["light.ct", "light.off"], mode="fade_in")
     assert not lights   # 21:00, after sunset: on lights aren't dimmed and off lights stay off
