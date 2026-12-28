@@ -18,17 +18,11 @@ import logging
 from typing import Any
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
     ColorMode,
+    LightEntityCapabilityAttribute,
     LightEntityFeature,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_ON
@@ -251,7 +245,7 @@ class LumaFlowController:
 
     def _dimmable(self, entity_id: str) -> bool:
         state = self.hass.states.get(entity_id)
-        return bool(state and set(state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) or []) & COLOR_MODES_DIMMABLE)
+        return bool(state and set(state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES) or []) & COLOR_MODES_DIMMABLE)
 
     def _command(self, entity_id: str, brightness: int | None, kelvin: int | None, white: bool = False) -> dict[str, Any] | None:
         """light.turn_on data for one light, or None if there's nothing LumaFlow can set on it.
@@ -263,24 +257,24 @@ class LumaFlowController:
         state = self.hass.states.get(entity_id)
         if not state:
             return None
-        modes = set(state.attributes.get(ATTR_SUPPORTED_COLOR_MODES) or [])
+        modes = set(state.attributes.get(LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES) or [])
         if not modes & COLOR_MODES_DIMMABLE:
             return None   # on/off only
         data: dict[str, Any] = {}
         if brightness is not None:
-            data[ATTR_BRIGHTNESS_PCT] = max(1, min(100, int(brightness)))
+            data[LightServiceArgument.BRIGHTNESS_PCT] = max(1, min(100, int(brightness)))
         if white and kelvin is None:
             if modes & COLOR_MODES_RGB:
-                data[ATTR_RGB_COLOR] = (255, 255, 255)
+                data[LightServiceArgument.RGB_COLOR] = (255, 255, 255)
                 return data
             kelvin = FADE_WHITE_KELVIN
         if kelvin is not None and ColorMode.COLOR_TEMP in modes:
-            low = state.attributes.get(ATTR_MIN_COLOR_TEMP_KELVIN) or 2000
-            high = state.attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN) or 6500
-            data[ATTR_COLOR_TEMP_KELVIN] = int(min(high, max(low, kelvin)))
+            low = state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN) or 2000
+            high = state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN) or 6500
+            data[LightServiceArgument.COLOR_TEMP_KELVIN] = int(min(high, max(low, kelvin)))
         elif kelvin is not None and modes & COLOR_MODES_RGB:
             r, g, b = color_util.color_temperature_to_rgb(kelvin)
-            data[ATTR_RGB_COLOR] = (round(r), round(g), round(b))
+            data[LightServiceArgument.RGB_COLOR] = (round(r), round(g), round(b))
         return data or None   # e.g. colour temperature only, on a bulb that only dims
 
     def _curve_command(self, entity_id: str, target: circadian.Target) -> dict[str, Any] | None:
@@ -307,13 +301,13 @@ class LumaFlowController:
         last = self._applied.get(entity_id)
         if not last:
             return True
-        if ATTR_BRIGHTNESS_PCT in data and (
-                abs(last.get(ATTR_BRIGHTNESS_PCT, 0) - data[ATTR_BRIGHTNESS_PCT]) >= MIN_STEP_BRIGHTNESS_PCT):
+        if LightServiceArgument.BRIGHTNESS_PCT in data and (
+                abs(last.get(LightServiceArgument.BRIGHTNESS_PCT, 0) - data[LightServiceArgument.BRIGHTNESS_PCT]) >= MIN_STEP_BRIGHTNESS_PCT):
             return True
-        if ATTR_COLOR_TEMP_KELVIN in data:
-            return abs(last.get(ATTR_COLOR_TEMP_KELVIN, 0) - data[ATTR_COLOR_TEMP_KELVIN]) >= MIN_STEP_KELVIN
-        if ATTR_RGB_COLOR in data:
-            return last.get(ATTR_RGB_COLOR) != data[ATTR_RGB_COLOR]
+        if LightServiceArgument.COLOR_TEMP_KELVIN in data:
+            return abs(last.get(LightServiceArgument.COLOR_TEMP_KELVIN, 0) - data[LightServiceArgument.COLOR_TEMP_KELVIN]) >= MIN_STEP_KELVIN
+        if LightServiceArgument.RGB_COLOR in data:
+            return last.get(LightServiceArgument.RGB_COLOR) != data[LightServiceArgument.RGB_COLOR]
         return False
 
     async def _send(self, entity_id: str, data: dict[str, Any], transition: float) -> None:
@@ -322,7 +316,7 @@ class LumaFlowController:
         features = int(state.attributes.get(ATTR_SUPPORTED_FEATURES) or 0) if state else 0
         call = {ATTR_ENTITY_ID: entity_id, **data}
         if transition and features & LightEntityFeature.TRANSITION:
-            call[ATTR_TRANSITION] = transition
+            call[LightServiceArgument.TRANSITION] = transition
         context = Context()
         self._contexts.append(context.id)
         self._applied[entity_id] = dict(data)
@@ -424,22 +418,22 @@ class LumaFlowController:
         if not last:
             return False
         owns_brightness, owns_colour = self._owns(entity_id)
-        bri = new_attrs.get(ATTR_BRIGHTNESS)
-        if owns_brightness and bri is not None and ATTR_BRIGHTNESS_PCT in last:
-            if abs(bri / 255 * 100 - last[ATTR_BRIGHTNESS_PCT]) > OVERRIDE_BRIGHTNESS_PCT:
+        bri = new_attrs.get(LightEntityStateAttribute.BRIGHTNESS)
+        if owns_brightness and bri is not None and LightServiceArgument.BRIGHTNESS_PCT in last:
+            if abs(bri / 255 * 100 - last[LightServiceArgument.BRIGHTNESS_PCT]) > OVERRIDE_BRIGHTNESS_PCT:
                 return True
         if not owns_colour:
             return False
-        if ATTR_COLOR_TEMP_KELVIN in last:
-            mode = new_attrs.get(ATTR_COLOR_MODE)
+        if LightServiceArgument.COLOR_TEMP_KELVIN in last:
+            mode = new_attrs.get(LightEntityStateAttribute.COLOR_MODE)
             if mode and mode != ColorMode.COLOR_TEMP:
                 return True   # switched to a colour
-            kelvin = new_attrs.get(ATTR_COLOR_TEMP_KELVIN)
-            if kelvin is not None and abs(kelvin - last[ATTR_COLOR_TEMP_KELVIN]) > OVERRIDE_KELVIN:
+            kelvin = new_attrs.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN)
+            if kelvin is not None and abs(kelvin - last[LightServiceArgument.COLOR_TEMP_KELVIN]) > OVERRIDE_KELVIN:
                 return True
-        elif ATTR_RGB_COLOR in last:
-            rgb = new_attrs.get(ATTR_RGB_COLOR)
-            if rgb is not None and max(abs(a - b) for a, b in zip(_full_scale(rgb), _full_scale(last[ATTR_RGB_COLOR]))) > 25:
+        elif LightServiceArgument.RGB_COLOR in last:
+            rgb = new_attrs.get(LightEntityStateAttribute.RGB_COLOR)
+            if rgb is not None and max(abs(a - b) for a, b in zip(_full_scale(rgb), _full_scale(last[LightServiceArgument.RGB_COLOR]))) > 25:
                 return True
         return False
 

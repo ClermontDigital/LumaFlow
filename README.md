@@ -313,7 +313,7 @@ automation:
 
 ## Technical Specifications
 
-- **Home Assistant**: 2025.1 or newer
+- **Home Assistant**: 2026.11 or newer
 - **Dependencies**: none to install. Sun times come from Home Assistant's own sun calculations.
 - **Update frequency**: every minute, plus immediately when a light turns on
 - **Transitions**: only sent to lights that support them

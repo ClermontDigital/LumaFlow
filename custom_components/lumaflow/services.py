@@ -5,7 +5,7 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.components.light import ATTR_BRIGHTNESS_PCT, ATTR_COLOR_TEMP_KELVIN
+from homeassistant.components.light import LightServiceArgument
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Context, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
@@ -52,11 +52,11 @@ def async_register_services(hass: HomeAssistant) -> None:
             c.mark_overridden(lights)   # before the change, so it isn't mistaken for drift
         data: dict[str, Any] = {ATTR_ENTITY_ID: lights}
         if ATTR_BRIGHTNESS in call.data:
-            data[ATTR_BRIGHTNESS_PCT] = call.data[ATTR_BRIGHTNESS]
+            data[LightServiceArgument.BRIGHTNESS_PCT] = call.data[ATTR_BRIGHTNESS]
         if ATTR_RGB_COLOR in call.data:
-            data["rgb_color"] = call.data[ATTR_RGB_COLOR]
+            data[LightServiceArgument.RGB_COLOR] = call.data[ATTR_RGB_COLOR]
         elif ATTR_COLOR_TEMP in call.data:
-            data[ATTR_COLOR_TEMP_KELVIN] = call.data[ATTR_COLOR_TEMP]
+            data[LightServiceArgument.COLOR_TEMP_KELVIN] = call.data[ATTR_COLOR_TEMP]
         await hass.services.async_call("light", "turn_on", data, blocking=True,
                                        context=Context(user_id=call.context.user_id, parent_id=call.context.id))
 
