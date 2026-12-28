@@ -159,6 +159,15 @@ def _call_for(calls, entity_id):
     return next(c for c in reversed(calls) if entity_id in (c.data["entity_id"] if isinstance(c.data["entity_id"], list) else [c.data["entity_id"]]))
 
 
+def _report_on(hass, calls, entity_id, attrs):
+    """The bulb comes on with what LumaFlow last asked of it (under LumaFlow's context)."""
+    call = _call_for(calls, entity_id)
+    state = {**attrs, "brightness": round(call.data.get("brightness_pct", 100) / 100 * 255)}
+    if "color_temp_kelvin" in call.data:
+        state["color_temp_kelvin"] = call.data["color_temp_kelvin"]
+    hass.states.async_set(entity_id, "on", state, context=call.context)
+
+
 async def _tick(hass, freezer, minutes):
     freezer.tick(timedelta(minutes=minutes))
     async_fire_time_changed(hass)
@@ -207,6 +216,50 @@ async def test_fade_on_to_a_set_level_before_sunset(hass, freezer):
     calls.clear()
     await _tick(hass, freezer, 120)
     assert not calls
+
+
+async def test_light_without_power_joins_the_fade_when_it_comes_back(hass, freezer):
+    """A bulb fed from a wall switch has no power when the fade starts, and gets it later in the window."""
+    freezer.move_to(_sunset(hass) - timedelta(minutes=45))
+    hass.states.async_set("light.ct_off", "off", CT)
+    hass.states.async_set("light.no_power", "unavailable")
+    calls = async_mock_service(hass, "light", "turn_on")
+    await _setup(hass, ["light.ct_off", "light.no_power", "light.not_loaded"], mode="fade_in",
+                 fade_in_minutes=60, fade_in_brightness=100, fade_in_color="white")
+    assert set(_sent(calls)) == {"light.ct_off"}
+
+    # Still without power a quarter of an hour later: nothing to send it.
+    calls.clear()
+    await _tick(hass, freezer, 15)
+    assert "light.no_power" not in _sent(calls)
+
+    # The wall switch goes on and the bulb reports off: it joins at the level for that moment, not from 1%.
+    hass.states.async_set("light.no_power", "off", CT)
+    hass.states.async_set("light.not_loaded", "off", RGB)
+    await _tick(hass, freezer, 15)
+    sent = _sent(calls)
+    assert sent["light.no_power"]["brightness_pct"] == 75 and sent["light.not_loaded"]["brightness_pct"] == 75
+    assert hass.states.get("switch.lumaflow").attributes["fading_lights"] == [
+        "light.ct_off", "light.no_power", "light.not_loaded"]
+
+    # Switched off by hand after that, it stays off for the night like any other.
+    _report_on(hass, calls, "light.no_power", CT)
+    await hass.async_block_till_done()
+    hass.states.async_set("light.no_power", "off", CT, context=Context())
+    await hass.async_block_till_done()
+    calls.clear()
+    await _tick(hass, freezer, 5)
+    assert "light.no_power" not in _sent(calls)
+
+
+async def test_light_that_comes_back_already_on_is_left_alone(hass, freezer):
+    freezer.move_to(_sunset(hass) - timedelta(minutes=45))
+    hass.states.async_set("light.no_power", "unavailable")
+    calls = async_mock_service(hass, "light", "turn_on")
+    await _setup(hass, ["light.no_power"], mode="fade_in")
+    hass.states.async_set("light.no_power", "on", CT)
+    await _tick(hass, freezer, 15)
+    assert not calls and hass.states.get("switch.lumaflow").attributes["fading_lights"] == []
 
 
 BOTH = {"supported_color_modes": ["color_temp", "hs"], "color_mode": None, "min_color_temp_kelvin": 2703,

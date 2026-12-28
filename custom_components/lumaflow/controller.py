@@ -25,7 +25,7 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_OFF, STATE_ON
 from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -362,8 +362,11 @@ class LumaFlowController:
             for entity_id in self.lights():
                 if entity_id in self._fade_handled:
                     continue
+                state = self.hass.states.get(entity_id)
+                if state is None or state.state not in (STATE_ON, STATE_OFF):
+                    continue   # no power or not loaded yet: look again next time, it may still join the fade
                 self._fade_handled.add(entity_id)
-                if self._is_on(entity_id) or not self._dimmable(entity_id) or entity_id in self.overridden:
+                if state.state == STATE_ON or not self._dimmable(entity_id) or entity_id in self.overridden:
                     continue   # already on (or can't dim): not ours to fade
                 data = self._fade_command(entity_id, target, fraction)
                 if data:
