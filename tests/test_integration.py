@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
 from custom_components.lumaflow.const import DOMAIN
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED

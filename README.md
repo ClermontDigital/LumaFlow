@@ -374,6 +374,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 
 ## Changelog
 
+### Version 1.3.1
+- **No change to the integration.** The automatic tests now use Home Assistant's own test package
+  (`pytest-homeassistant`) in place of `pytest-homeassistant-custom-component`, which has been discontinued. They
+  run against the current Home Assistant (2026.12) again, and the habluetooth pin is gone.
+
 ### Version 1.3.0
 - **Warm white and cool white fade-ins.** Set-level mode can now fade lights on in warm white (2700 K) or
   cool white (6500 K) as well as white or each light's own colour. They're set as a colour temperature, so
