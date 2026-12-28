@@ -9,6 +9,8 @@ Rules, from the README:
   and LumaFlow leaves it alone until it's switched off and on again, it's restored with
   `lumaflow.restore_lights`, or midnight passes.
 - Light groups are expanded and their members are controlled one by one.
+- Which lights are overridden and how far tonight's fade-in has got are saved, so a restart or
+  saving the options carries on where it left off.
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_OFF, STATE_ON
-from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Context, CoreState, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -34,6 +36,7 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.sun import get_astral_event_date, get_astral_location
 from homeassistant.util import color as color_util
 from homeassistant.util import dt as dt_util
@@ -68,6 +71,9 @@ from .const import (
     OVERRIDE_BRIGHTNESS_PCT,
     OVERRIDE_KELVIN,
     SIGNAL_UPDATE,
+    STORAGE_KEY,
+    STORAGE_SAVE_DELAY,
+    STORAGE_VERSION,
     TRANSITION_SPEEDS,
     TURN_ON_TRANSITION,
     UPDATE_INTERVAL_SECONDS,
@@ -109,6 +115,10 @@ class LumaFlowController:
         self.fading: set[str] = set()
         self._fade_day: date | None = None
         self._fade_handled: set[str] = set()
+        # The overrides and the fade-in are saved, so a reload or restart carries on from here.
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY.format(entry.entry_id))
+        self._saved: dict[str, Any] | None = None
+        self._after_restart = False
 
     # Settings ---------------------------------------------------------------------------------
 
@@ -175,7 +185,52 @@ class LumaFlowController:
 
     # Lifecycle --------------------------------------------------------------------------------
 
+    async def async_load(self) -> None:
+        """Pick up the overrides and tonight's fade-in from before the reload or restart."""
+        try:
+            data = await self._store.async_load()
+        except Exception:  # noqa: BLE001 - a bad file mustn't stop LumaFlow loading
+            _LOGGER.warning("LumaFlow couldn't read its saved state, starting afresh", exc_info=True)
+            return
+        if not isinstance(data, dict):
+            return
+        try:
+            fade_day = date.fromisoformat(data["fade_day"]) if data.get("fade_day") else None
+            fade_handled, fading = set(data.get("fade_handled") or []), set(data.get("fading") or [])
+            overridden = set(data.get("overridden") or [])
+        except (TypeError, ValueError):
+            return
+        # Overrides last until midnight, so ones saved on an earlier day are over.
+        if data.get("day") == dt_util.now().date().isoformat():
+            self.overridden = overridden
+        # A fade from an earlier day is dropped by the next fade step, which starts the new day's.
+        self._fade_day, self._fade_handled, self.fading = fade_day, fade_handled, fading
+        self._saved = self._to_save()
+
+    def _to_save(self) -> dict[str, Any]:
+        return {
+            "day": dt_util.now().date().isoformat() if self.overridden else None,
+            "overridden": sorted(self.overridden),
+            "fade_day": self._fade_day.isoformat() if self._fade_day else None,
+            "fade_handled": sorted(self._fade_handled),
+            "fading": sorted(self.fading),
+        }
+
+    @callback
+    def _persist(self) -> None:
+        """Save the overrides and the fade-in if they've changed."""
+        data = self._to_save()
+        if data != self._saved:
+            self._saved = data
+            self._store.async_delay_save(lambda: data, STORAGE_SAVE_DELAY)
+
+    async def async_save(self) -> None:
+        """Write the state now: the entry is unloading, and the next load reads it straight back."""
+        self._saved = self._to_save()
+        await self._store.async_save(self._saved)
+
     async def async_start(self) -> None:
+        self._after_restart = self.hass.state is not CoreState.running
         self.refresh_target()
         self._unsubs.append(async_track_time_interval(
             self.hass, self._tick, timedelta(seconds=UPDATE_INTERVAL_SECONDS)))
@@ -209,11 +264,16 @@ class LumaFlowController:
     def _startup(self) -> None:
         # Groups only list their members once everything has loaded, so re-read them now.
         self._watch_lights()
+        if self._after_restart and self.fading:
+            # A light that was fading on before the restart and is off now was switched off while
+            # Home Assistant was down: it stays off tonight.
+            self.fading -= {e for e in self.fading if (s := self.hass.states.get(e)) and s.state == STATE_OFF}
         if self.config[CONF_RESTORE_ON_STARTUP]:
             self.hass.async_create_task(self.async_apply(force=True))
         else:
-            # Leave lights as they are until they're switched off and on, or midnight.
-            self.overridden |= {e for e in self.lights() if self._is_on(e)}
+            # Leave lights as they are until they're switched off and on, or midnight. The ones
+            # LumaFlow was fading on before the reload or restart are its own, and carry on.
+            self.overridden |= {e for e in self.lights() if self._is_on(e) and e not in self.fading}
             self._notify()
 
     # The curve --------------------------------------------------------------------------------
@@ -377,7 +437,7 @@ class LumaFlowController:
                     sent += 1
         else:
             fraction = 1.0
-        for entity_id in sorted(self.fading):
+        for entity_id in sorted(self.fading & set(self.lights())):   # not one since taken out of the options
             if entity_id in self.overridden or not self._is_on(entity_id):
                 continue
             data = self._fade_command(entity_id, target, fraction)
@@ -453,13 +513,16 @@ class LumaFlowController:
         was_on = old is not None and old.state == STATE_ON
         if new.state != STATE_ON:
             self._applied.pop(entity_id, None)
-            if entity_id in self.fading:
-                self.fading.discard(entity_id)   # turned off mid-fade: it stays off tonight
+            # Turned off mid-fade: it stays off tonight. A light that merely hasn't come back yet
+            # after a restart (it was never seen on, and isn't off) is still fading.
+            if entity_id in self.fading and (was_on or new.state == STATE_OFF):
+                self.fading.discard(entity_id)
                 self._notify()
             return
         if not was_on:
             # Just switched on: a fresh start, so any override from before is forgotten.
             self.overridden.discard(entity_id)
+            self._persist()
             if entity_id in self.fading:
                 return   # LumaFlow's own fade-in switched it on, already at the right level
             self._applied.pop(entity_id, None)
@@ -495,4 +558,5 @@ class LumaFlowController:
 
     @callback
     def _notify(self) -> None:
+        self._persist()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE.format(self.entry.entry_id))

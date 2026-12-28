@@ -526,3 +526,140 @@ async def test_what_to_adjust_is_offered_in_setup_and_options(hass, lights):
     r = await hass.config_entries.options.async_init(entry.entry_id)
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"lights": ["light.ct"], "mode": "fade_in"})
     assert "adjust" not in str(r["data_schema"].schema)
+
+
+FADE_TO_FULL = {"mode": "fade_in", "fade_in_minutes": 60, "fade_in_brightness": 100, "fade_in_color": "white"}
+
+
+async def test_saving_the_options_mid_fade_carries_on(hass, freezer):
+    """Saving options reloads the entry: the fade resumes, and a light switched off by hand stays off."""
+    freezer.move_to(_sunset(hass) - timedelta(minutes=45))
+    hass.states.async_set("light.a", "off", CT)
+    hass.states.async_set("light.b", "off", CT)
+    calls = async_mock_service(hass, "light", "turn_on")
+    entry = await _setup(hass, ["light.a", "light.b"], **FADE_TO_FULL)
+    assert _sent(calls)["light.a"]["brightness_pct"] == 25
+    _report_on(hass, calls, "light.a", CT)
+    _report_on(hass, calls, "light.b", CT)
+    await hass.async_block_till_done()
+    hass.states.async_set("light.b", "off", CT, context=Context())   # switched off by hand
+    await _tick(hass, freezer, 15)
+    assert _sent(calls)["light.a"]["brightness_pct"] == 50
+    _report_on(hass, calls, "light.a", CT)
+    await hass.async_block_till_done()
+
+    calls.clear()
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "fade_in_brightness": 80})
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.lumaflow").attributes["fading_lights"] == ["light.a"]
+    sent = _sent(calls)
+    assert sent["light.a"]["brightness_pct"] == 40    # halfway to the new level, not left where it was
+    assert "light.b" not in sent                      # not switched back on
+
+    _report_on(hass, calls, "light.a", CT)
+    calls.clear()
+    await _tick(hass, freezer, 30)                    # sunset: the fade finishes on the set level
+    sent = _sent(calls)
+    assert sent["light.a"]["brightness_pct"] == 80 and "light.b" not in sent
+    assert hass.states.get("switch.lumaflow").attributes["fading_lights"] == []
+
+
+def _stored(entry_id, **data):
+    key = f"lumaflow.{entry_id}"
+    return key, {"version": 1, "minor_version": 1, "key": key, "data": {
+        "day": None, "overridden": [], "fade_day": None, "fade_handled": [], "fading": [], **data}}
+
+
+async def test_restart_mid_fade_carries_on(hass, freezer, hass_storage):
+    """Home Assistant restarts halfway through the fade, with what LumaFlow saved before it stopped."""
+    sunset = _sunset(hass)
+    freezer.move_to(sunset - timedelta(minutes=30))
+    everything = ["light.a", "light.b", "light.c", "light.d"]
+    key, saved = _stored("evening", fade_day=(sunset - timedelta(minutes=60)).date().isoformat(),
+                         fade_handled=everything, fading=["light.a", "light.c", "light.d"])
+    hass_storage[key] = saved
+    hass.states.async_set("light.a", "on", {**CT, "brightness": 64})   # was fading on, a quarter of the way up
+    hass.states.async_set("light.b", "off", CT)                        # switched off by hand before the restart
+    hass.states.async_set("light.c", "off", CT)                        # was fading on, switched off during it
+    hass.states.async_set("light.d", "unavailable")                    # was fading on, not back yet
+    calls = async_mock_service(hass, "light", "turn_on")
+
+    hass.set_state(CoreState.starting)
+    entry = MockConfigEntry(domain=DOMAIN, title="LumaFlow", entry_id="evening", data={"lights": everything},
+                            options=FADE_TO_FULL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    sent = _sent(calls)
+    assert set(sent) == {"light.a"} and sent["light.a"]["brightness_pct"] == 50   # on with the fade, not stuck at 25%
+    assert hass.states.get("switch.lumaflow").attributes["fading_lights"] == ["light.a", "light.d"]
+
+    # The slow one comes back on, where it was left: it carries on too.
+    _report_on(hass, calls, "light.a", CT)
+    hass.states.async_set("light.d", "on", {**CT, "brightness": 64})
+    # One switched on by hand after it was switched off is no longer LumaFlow's.
+    hass.states.async_set("light.c", "on", CT, context=Context())
+    calls.clear()
+    await _tick(hass, freezer, 15)
+    sent = _sent(calls)
+    assert set(sent) == {"light.a", "light.d"} and sent["light.d"]["brightness_pct"] == 75
+    assert hass.states.get("switch.lumaflow").attributes["overridden_lights"] == []
+
+
+async def test_restart_the_next_day_starts_afresh(hass, freezer, hass_storage):
+    sunset = _sunset(hass)
+    freezer.move_to(sunset - timedelta(minutes=30))
+    yesterday = (sunset - timedelta(days=1)).date().isoformat()
+    key, saved = _stored("evening", day=yesterday, overridden=["light.a"], fade_day=yesterday,
+                         fade_handled=["light.a", "light.b"], fading=["light.b"])
+    hass_storage[key] = saved
+    hass.states.async_set("light.a", "off", CT)
+    hass.states.async_set("light.b", "off", CT)
+    calls = async_mock_service(hass, "light", "turn_on")
+    entry = MockConfigEntry(domain=DOMAIN, title="LumaFlow", entry_id="evening",
+                            data={"lights": ["light.a", "light.b"]}, options=FADE_TO_FULL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert set(_sent(calls)) == {"light.a", "light.b"}               # today's fade, for both
+    assert hass.states.get("switch.lumaflow").attributes["overridden_lights"] == []
+
+
+async def test_overrides_are_saved_and_removed_with_the_entry(hass, lights, hass_storage):
+    entry = await _setup(hass, ["light.ct", "light.rgb"])
+    hass.states.async_set("light.ct", "on", {**CT, "brightness": 10}, context=Context())   # dimmed by hand
+    await hass.async_block_till_done()
+    lights.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.lumaflow").attributes["overridden_lights"] == ["light.ct"]
+    assert set(_sent(lights)) == {"light.rgb"}                       # the one changed by hand is still left alone
+    assert hass_storage[f"lumaflow.{entry.entry_id}"]["data"]["overridden"] == ["light.ct"]
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"lumaflow.{entry.entry_id}" not in hass_storage
+
+
+async def test_reload_mid_fade_without_restore_on_startup(hass, freezer):
+    """With "back on the curve at startup" off, lights that are on are left alone, but not the ones fading on."""
+    freezer.move_to(_sunset(hass) - timedelta(minutes=45))
+    hass.states.async_set("light.a", "off", CT)
+    hass.states.async_set("light.on", "on", CT)
+    calls = async_mock_service(hass, "light", "turn_on")
+    entry = await _setup(hass, ["light.a", "light.on"], fade_in=True, fade_in_minutes=60, restore_on_startup=False)
+    await _tick(hass, freezer, 1)                     # nothing is sent at startup with this off: the next minute
+    before = _sent(calls)["light.a"]["brightness_pct"]
+    _report_on(hass, calls, "light.a", CT)
+    await hass.async_block_till_done()
+    calls.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    sw = hass.states.get("switch.lumaflow").attributes
+    assert sw["overridden_lights"] == ["light.on"] and sw["fading_lights"] == ["light.a"]
+    await _tick(hass, freezer, 15)
+    assert set(_sent(calls)) == {"light.a"} and _sent(calls)["light.a"]["brightness_pct"] > before

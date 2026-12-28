@@ -79,3 +79,9 @@ ATTR_COLOR_TEMP = "color_temp"           # Kelvin, as in the README examples
 ATTR_RGB_COLOR = "rgb_color"
 
 SIGNAL_UPDATE = f"{DOMAIN}_update_{{}}"   # format with entry_id
+
+# Tonight's fade-in and the lights changed by hand are kept in .storage, one file per entry, so
+# they survive a restart and the reload that saving the options does.
+STORAGE_KEY = f"{DOMAIN}.{{}}"            # format with entry_id
+STORAGE_VERSION = 1
+STORAGE_SAVE_DELAY = 1                    # seconds; several changes at once make one write
