@@ -109,6 +109,9 @@ the circadian mode.
     bulb's range, and mixed from RGB on colour-only bulbs)
   - in **circadian mode**, up to the curve's value, and from then on they follow the curve as usual
 - Lights that are **already on** aren't touched by the fade.
+- A light with **no power** when the fade starts (unavailable, such as a bulb fed from a wall switch that's
+  off) joins in if it comes back **off** during the fade, at the level the fade has reached. If it comes
+  back already on, it's left alone.
 - **Once per evening**: turn a light off during or after the fade and it stays off. Adjust one mid-fade and
   LumaFlow stops fading it, and leaves it alone like any other light changed by hand.
 - **With "What to adjust" set to one half**, the fade still brightens the lights it switches on, because
@@ -373,6 +376,19 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 - **Time-limited overrides**
 
 ## Changelog
+
+### Version 1.3.2
+- **A fade-in survives a restart or saving the options.** Before, doing either partway through a fade
+  left the lights at whatever level they'd reached for the rest of the evening (in set-level mode), and a
+  light you'd switched off was switched back on. LumaFlow now remembers the evening's fade and carries on
+  from the right level.
+- **Lights you've changed by hand stay left alone** across a restart or saving the options too, until
+  they're switched off and on, restored, or midnight passes.
+- **A light with no power when the fade starts can still join it.** A bulb that was unavailable (fed from a
+  wall switch that was off, say) was skipped for the whole evening. If it comes back off during the fade,
+  it's now switched on at the level the fade has reached.
+- **Needs Home Assistant 2026.11 or newer.** LumaFlow now uses Home Assistant's new light names in place
+  of ones that are being removed in 2028.2.
 
 ### Version 1.3.1
 - **No change to the integration.** The automatic tests now use Home Assistant's own test package
